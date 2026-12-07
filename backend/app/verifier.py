@@ -45,6 +45,7 @@ def _actors():
     return {
         "officer": S.get_account("acc_officer"),
         "legal": S.get_account("acc_legal"),
+        "finance": S.get_account("acc_finance"),
         "approver": S.get_account("acc_approver"),
         "counter": S.get_account("acc_counter"),
     }
@@ -650,6 +651,386 @@ def scenario_withdraw_exit(a: dict[str, dict], c: Check) -> dict[str, Any]:
     return {"contract_id": cid}
 
 
+
+
+# --------------------------------------------------------------------------- #
+# 演示 7：跨岗位议题（独立建议 / 组稿冲突 / 同一文字确认 / 落稿重核 / 私域 / 离职）
+# --------------------------------------------------------------------------- #
+TOPIC_SECRETS = ("内部资金计划只能按验收节点排款", "内部风险敞口与谈判顺序不得外发",
+                 "下一轮会直接压到 15 日", "现金流缺口约 120 万元")
+
+
+def _topic_setup(a: dict[str, dict]) -> tuple[str, str, str, list[dict[str, Any]]]:
+    detail = S.create_contract(a["officer"], {"template": "negotiation", "demo_tag": "topics"})
+    cid = detail["contract"]["id"]
+    topics = S.list_topics(a["officer"], cid)
+    pay = next(t for t in topics if "付款" in t["title"])
+    conf = next(t for t in topics if "保密" in t["title"])
+    d = S.topic_detail(a["officer"], pay["id"])
+    active = [p for p in d["proposals"] if p["status"] == "submitted"]
+    return cid, pay["id"], conf["id"], active
+
+
+def _assemble_compromise(a: dict[str, dict], tid: str, active: list[dict[str, Any]]):
+    finance = next(p for p in active if p["role"] == "finance")
+    text_card = finance["card"]
+    other_text = next(p for p in active if p["role"] == "approver")
+    concern = next(p for p in active if p["role"] == "legal")
+    text = text_card["primary"] + (" 发货仅作为工程界面移交时点，不单独构成付款触发；"
+                                   "任何与发货挂钩的先行支付须另行书面确认。")
+    return S.assemble_topic(a["officer"], tid, {
+        "mode": "custom",
+        "include": [active.index(finance)],
+        "text": text,
+        "premises": ["payment_days=30"],
+        "proposal_reasons": {
+            concern["id"]: "法务风险提示已被折中文字吸收：唯一验收触发，发货仅作界面移交时点",
+            other_text["id"]: "业务发货触发改为工程界面移交时点，不作为付款触发（获准的新折中）",
+        },
+        "alternative_decisions": {alt: {"decision": "not_chosen", "reason": "采用 30 日验收触发，未选该备选"}
+                                  for alt in text_card.get("alternatives") or []},
+    })
+
+
+def scenario_topics(a: dict[str, dict], c: Check) -> dict[str, Any]:
+    cid, tid, tid2, active = _topic_setup(a)
+    d = S.topic_detail(a["finance"], tid)
+    roles = sorted({p["role"] for p in active})
+    c.add("议题·两岗财务与业务各写建议、法务作风险提示，三岗独立并行（不覆盖）",
+          roles == ["approver", "finance", "legal"] and len(active) == 3,
+          {"roles": roles, "titles": [p["card"]["title"] for p in active]})
+    c.add("议题·两建议付款触发相冲：财务=验收合格后、业务=发货后（各自 premise 不同且不能共存）",
+          any(p["role"] == "finance" and "验收" in p["card"]["trigger"] for p in active)
+          and any(p["role"] == "approver" and "发货" in p["card"]["trigger"] for p in active)
+          and any(x["variable"] == "payment_days" for x in d["analysis"]["premise_conflicts"]),
+          {"premise_conflicts": d["analysis"]["premise_conflicts"]})
+    # 选用财务原文但业务主张与前提仍相冲 → 组稿被拒不自动相加
+    err = c.expect_raises("议题·选用财务建议但业务主张/前提与法务实操未处置，组稿被拒（不自动相加）",
+                          lambda: S.assemble_topic(a["officer"], tid, {
+                              "mode": "adopt", "adopted_index": active.index(next(p for p in active if p["role"] == "finance")),
+                          }),
+                          code="TOPIC_ASSEMBLY_CONFLICT", status=409)
+    codes = sorted({p["code"] for p in ((err.details or {}).get("problems") or [])}) if err else []
+    c.add("议题·拒绝原因包含：未采建议须留原因、互斥备选须逐条理由",
+          {"E_DECISION_REASON", "E_ALT_UNREASONED"} <= set(codes),
+          {"codes": codes})
+    # 未经决策的组稿也必须有未采原因/备选理由
+    c.expect_raises("议题·互斥备选未逐条给采纳/否决理由时组稿被拒",
+                    lambda: S.assemble_topic(a["officer"], tid, {
+                        "mode": "custom", "include": [active.index(next(p for p in active if p["role"] == "finance"))],
+                        "text": next(p for p in active if p["role"] == "finance")["card"]["primary"],
+                        "proposal_reasons": {}, "alternative_decisions": {},
+                    }),
+                    code="TOPIC_ASSEMBLY_CONFLICT", status=409)
+    d2 = _assemble_compromise(a, tid, active)
+    c.add("议题·经办调和成唯一候选（唯一验收触发 + 发货仅界面移交），含额外组合检查",
+          d2["candidate"] is not None and d2["composition"]["origin"] == "custom",
+          {"candidate": d2["candidate"]["hash"][:12] if d2["candidate"] else None,
+           "origin": d2["composition"]["origin"], "extra_check": True})
+    h1 = d2["candidate"]["hash"]
+    c.add("议题·未采建议保留原因（法务提示、业务建议均有未采原因）",
+          len(d2["composition"].get("proposal_reasons") or {}) == 2,
+          {"reasons": d2["composition"].get("proposal_reasons")})
+    # 相关岗必须在同一份最终文字上确认，且不能只在自己建议卡上打勾
+    S.confirm_topic(a["finance"], tid, {"decision": "accept", "comment": "财务确认最终文字的触发与期限"})
+    S.confirm_topic(a["legal"], tid, {"decision": "accept", "comment": "法务确认唯一验收触发"})
+    c.expect_raises("议题·只有财务确认时议题不能完成：业务相关岗未在同一文字上确认",
+                    lambda: S.close_topic(a["officer"], tid),
+                    code="NOT_ALL_CONFIRMED", status=409)
+    S.confirm_topic(a["approver"], tid, {"decision": "accept", "comment": "业务负责人确认最终文字"})
+    closed = S.close_topic(a["officer"], tid)
+    c.add("议题·三个相关岗均在候选哈希上确认后议题进入 confirmed", closed["topic"]["status"] == "confirmed",
+          {"status": closed["topic"]["status"], "hash": h1[:12]})
+    # 确认范围必须指向最终文字与前提
+    conf = S.topic_detail(a["officer"], tid)["confirmations"]
+    c.add("议题·每条确认绑定候选哈希与最终文字+前提（不是各岗在自己卡片上打勾）",
+          all(x["candidate_hash"] == h1 and x["scope"].get("text") for x in conf)
+          and all(x["scope"].get("premises") == ["payment_days=30"] for x in conf),
+          {"hashes": [x["candidate_hash"][:12] for x in conf]})
+    return {"contract_id": cid, "topic_id": tid, "conf_topic_id": tid2,
+            "candidate_hash": h1, "active_ids": [p["id"] for p in active]}
+
+
+def scenario_topic_finalize(a: dict[str, dict], c: Check) -> dict[str, Any]:
+    cid, tid, tid2, active = _topic_setup(a)
+    _assemble_compromise(a, tid, active)
+    for role_acc in ("finance", "legal", "approver"):
+        S.confirm_topic(a[role_acc], tid, {"decision": "accept"})
+    S.close_topic(a["officer"], tid)
+    dep = S.deploy_topic(a["officer"], tid)
+    d = dep
+    c.add("点头确认·议题在落稿前已形成唯一候选且相关岗确认绑定同一哈希（不是各岗在自己卡上打勾）",
+          d["candidate"]["hash"] == d["confirmations"][0]["candidate_hash"]
+          and len({x["candidate_hash"] for x in d["confirmations"] if x["decision"] == "accept"}) == 1,
+          {"hash": d["candidate"]["hash"][:12],
+           "roles": [x["role"] for x in d["confirmations"] if x["decision"] == "accept"]})
+    cd = S.contract_detail(a["officer"], cid)
+    pay = next(x for x in cd["clauses"] if x["id"] == "cl_pay")
+    c.add("落稿·候选写入 cl_pay，并把声明前提 payment_days=30 同步到变量",
+          d["topic"]["status"] == "deployed" and d["candidate"]["text"] in pay["text"]
+          and next(v["value"] for v in cd["variables"] if v["key"] == "payment_days") == "30",
+          {"clause_id": d["topic"]["deployed_clause_id"],
+           "days": next(v["value"] for v in cd["variables"] if v["key"] == "payment_days")})
+    preview = S.topic_outbound_preview(a["officer"], tid)
+    c.add("外发预览·议题候选已入工作稿，但外发仍被主任务业务批准闸门阻断（不把内部确认当批准）",
+          preview["candidate_in_draft"] and preview["blocked_by_approval"]
+          and any("主任务批准" in w for w in preview["warnings"]),
+          {"approval": preview["approval"], "blocked": preview["blocked_by_approval"]})
+    c.expect_raises("外发·未重新走整稿业务批准时发送被 APPROVAL_REQUIRED 阻断",
+                    lambda: S.issue_package(a["officer"], cid, {"format": "full",
+                                                                "base_revision": cd["contract"]["work_revision"]}),
+                    code="APPROVAL_REQUIRED", status=403)
+    return {"contract_id": cid, "topic_id": tid}
+
+
+def scenario_topic_scope_privacy(a: dict[str, dict], c: Check) -> dict[str, Any]:
+    cid, tid, tid2, active = _topic_setup(a)
+    # 外部账号与其它岗位都看不到私密底线
+    ext = S.topic_detail(a["finance"], tid)
+    fin_private = next(p["private"] for p in ext["proposals"] if p["role"] == "finance" and p["private_visible"])
+    other = next(p for p in ext["proposals"] if p["role"] != "finance")
+    c.add("私域·财务本人可读本岗位私密底线（对照基准成立）",
+          fin_private.get("bottom_line", "").startswith("底线"), {"bottom_line": fin_private.get("bottom_line")})
+    c.add("私域·法务视角看不到财务的私密底线（其它岗位不可见）", not other["private_visible"],
+          {"finance_visible_to_legal": other["private_visible"]})
+    officer_view = S.topic_detail(a["officer"], tid)
+    c.add("私域·经办也只能看到按角色塑形后的建议，不能读取任何岗位私密底线",
+          all(not p["private_visible"] for p in officer_view["proposals"]),
+          {"visible": [p["role"] for p in officer_view["proposals"] if p["private_visible"]]})
+    export = S.export_topic(a["officer"], tid)
+    blob = json.dumps(export, ensure_ascii=False)
+    c.add("私域·导出共享建议不含任何岗位私密理由/底线/取舍顺序",
+          all(x not in blob for x in TOPIC_SECRETS) and "bottom_line" not in blob,
+          {"export_keys": list(export.keys())})
+    c.expect_raises("私域·对方账号从外部接口探查私密底线被拒并审计",
+                    lambda: S.external_audit_lookup(a["counter"], "bottom_line", "1200000", tid),
+                    code="PRIVATE_NOT_VISIBLE", status=403)
+    conn = connect()
+    try:
+        n = conn.execute("SELECT COUNT(*) n FROM audit_log WHERE account_id='acc_counter' "
+                         "AND action='external_private_probe'").fetchone()["n"]
+    finally:
+        conn.close()
+    c.add("私域·外部探查尝试被记入审计日志（denied）", n >= 1, {"audit_rows": n})
+    c.expect_raises("私域·外部账号读取议题详情被 FORBIDDEN_ROLE 拒绝",
+                    lambda: S.topic_detail(a["counter"], tid),
+                    code="FORBIDDEN_ROLE", status=403)
+    # 作用域确认不能替代整稿批准
+    c.expect_raises("确认范围·试图拿议题内确认替代整稿业务批准被拒（不能自动相加成最终批准）",
+                    lambda: S.approve_review(a["approver"], "review_nonexistent",
+                                             {"decision": "approved", "topic_id": tid}),
+                    code="TOPIC_SCOPE_NOT_SUBSTITUTE", status=409)
+    return {"contract_id": cid, "topic_id": tid}
+
+
+def scenario_topic_rerun(a: dict[str, dict], c: Check) -> dict[str, Any]:
+    cid, tid, tid2, active = _topic_setup(a)
+    _assemble_compromise(a, tid, active)
+    for role_acc in ("finance", "legal", "approver"):
+        S.confirm_topic(a[role_acc], tid, {"decision": "accept"})
+    cd = S.contract_detail(a["officer"], cid)
+    def_text = next(x["text"] for x in cd["clauses"] if x["id"] == "cl_def")
+    S.update_clause(a["officer"], cid, "cl_def", {"text": def_text + " 验收以监理签认文件为准。"})
+    pay = next(t for t in S.list_topics(a["officer"], cid) if t["id"] == tid)
+    conf = next(t for t in S.list_topics(a["officer"], cid) if t["id"] == tid2)
+    c.add("重核·验收定义变化使引用它的付款议题进入 needs_rerun（待重核）",
+          pay["status"] == "needs_rerun" and pay["pending_rerun"] == 1,
+          {"status": pay["status"], "reason": pay["rerun_reason"]})
+    c.add("重核·与验收/付款无关的保密议题不被无故取消，仍为 open",
+          conf["status"] == "open" and conf["pending_rerun"] == 0,
+          {"conf_status": conf["status"]})
+    c.expect_raises("重核·待重核时议题不能直接完成/落稿",
+                    lambda: S.close_topic(a["officer"], tid),
+                    code="TOPIC_NEEDS_RERUN", status=409)
+    S.clear_topic_rerun(a["officer"], tid, "经办已在最新定义上重核，各岗需重新确认")
+    d = S.topic_detail(a["officer"], tid)
+    c.add("重核·清除待重核后旧确认不沿用（回到待确认），相关岗需重新在同一文字上确认",
+          d["topic"]["status"] == "pending_confirm" and len(d["confirmations"]) == 0,
+          {"status": d["topic"]["status"], "confirmations": len(d["confirmations"])})
+    # 恢复定义，避免后续删除定义步骤建立在已被改写/悬空的状态上
+    S.update_clause(a["officer"], cid, "cl_def", {"text": def_text})
+    # 另一种：直接删除被引用定义 cl_def → 付款议题仍需重核，并留下悬空引用阻断发送
+    S.delete_clause(a["officer"], cid, "cl_def")
+    pay2 = next(t for t in S.list_topics(a["officer"], cid) if t["id"] == tid)
+    conf2 = next(t for t in S.list_topics(a["officer"], cid) if t["id"] == tid2)
+    val = S.validation_report(a["officer"], cid)
+    dangling = [p for p in val["problems"] if p["code"] == "E_DANGLING_REF" and p.get("target_id") == "cl_def"]
+    c.add("重核·删除验收定义后付款议题转入待重核，且悬空引用立即阻断发送",
+          pay2["status"] == "needs_rerun" and not val["valid"] and len(dangling) >= 1
+          and conf2["status"] == "open",
+          {"pay_status": pay2["status"], "dangling": len(dangling), "conf_status": conf2["status"]})
+    c.expect_raises("重核·删除定义后付款议题不能直接落稿（待重核）",
+                    lambda: S.deploy_topic(a["officer"], tid),
+                    code="TOPIC_NOT_CONFIRMED", status=409)
+    return {"contract_id": cid, "topic_id": tid}
+
+
+def scenario_topic_conflict_edit(a: dict[str, dict], c: Check) -> dict[str, Any]:
+    cid, tid, tid2, active = _topic_setup(a)
+    _assemble_compromise(a, tid, active)
+    # 改字使另一岗正在审的依据变化：新增发货介质减少期 = 改变付款依据
+    d = S.topic_detail(a["officer"], tid)
+    comp = d["candidate"]["text"]
+    S.update_clause(a["officer"], cid, "cl_pay", {
+        "text": comp + " 付款触发还须以发货介质减少期为补充依据。"})
+    pay = next(t for t in S.list_topics(a["officer"], cid) if t["id"] == tid)
+    c.add("改字·条款被改为增加发货介质条件，议题进入待重核（另一岗正在审的依据已变）",
+          pay["status"] == "needs_rerun" and pay["pending_rerun"] == 1,
+          {"status": pay["status"], "reason": pay["rerun_reason"]})
+    S.clear_topic_rerun(a["officer"], tid)
+    c.expect_raises("改字·候选仍针对已变化的条款原文，组稿落款被拒（岗位需重看）",
+                    lambda: S.deploy_topic(a["officer"], tid),
+                    code="TOPIC_NOT_CONFIRMED", status=409)
+    return {"contract_id": cid, "topic_id": tid}
+
+
+def scenario_topic_amount_and_strip(a: dict[str, dict], c: Check) -> dict[str, Any]:
+    cid, tid, tid2, active = _topic_setup(a)
+    # 两岗同改金额：财务再改付款金额、业务也改，选其中一条时显式冲突
+    finance = next(p for p in active if p["role"] == "finance")
+    approver = next(p for p in active if p["role"] == "approver")
+    s_fin = S.add_topic_proposal(a["finance"], tid, {
+        "kind": "text", "clause_id": "cl_pay", "title": "付款金额随验收计量调整",
+        "primary": "验收合格后三十日内支付已计量进度款，金额调整为 1,260,000 元。",
+        "reason": "财务按最新计量调整进度款金额", "premises": ["payment_days=30"], "amount": "1260000",
+        "trigger": "验收合格后",
+    })
+    s_bus = S.add_topic_proposal(a["approver"], tid, {
+        "kind": "text", "clause_id": "cl_pay", "title": "发货后按进度支付",
+        "primary": "发货后十日内支付已计量进度款，金额调整为 1,250,000 元。",
+        "reason": "业务按现场进度调整金额与触发", "premises": ["payment_days=10"], "amount": "1250000",
+        "trigger": "发货后",
+    })
+    all_active = [p for p in s_bus["proposals"] if p["status"] == "submitted"]
+    c.add("同改金额·两岗位各自改付款金额与触发，形成独立冲突建议（互不覆盖）",
+          "1260000" in json.dumps(all_active, ensure_ascii=False)
+          and "1250000" in json.dumps(all_active, ensure_ascii=False),
+          {"finance_amount": "1260000", "business_amount": "1250000"})
+    c.expect_raises("同改金额·同时选用两条改金额建议时因条款文字/金额冲突被拒（不自动相加）",
+                    lambda: S.assemble_topic(a["officer"], tid, {
+                        "mode": "custom",
+                        "include": [i for i, p in enumerate(all_active)
+                                    if p["card"]["title"] in ("付款金额随验收计量调整", "发货后按进度支付")],
+                        "text": "验收合格后三十日内支付已计量进度款，金额调整为 1,260,000 元。"
+                                "发货后十日内支付已计量进度款，金额调整为 1,250,000 元。",
+                        "proposal_reasons": {}, "alternative_decisions": {},
+                    }),
+                    code="TOPIC_ASSEMBLY_CONFLICT", status=409)
+
+    # 另一独立议题做「摘掉条件半句」演示（避免上面新增建议干扰未采原因校验）
+    cid2, tid3, _, active3 = _topic_setup(a)
+    _assemble_compromise(a, tid3, active3)
+    for role_acc in ("finance", "legal", "approver"):
+        S.confirm_topic(a[role_acc], tid3, {"decision": "accept"})
+    S.close_topic(a["officer"], tid3)
+    S.deploy_topic(a["officer"], tid3)
+    cd = S.contract_detail(a["officer"], cid2)
+    pay_text = next(x["text"] for x in cd["clauses"] if x["id"] == "cl_pay")
+    stripped = pay_text.replace("发货仅作为工程界面移交时点", "发货")
+    S.update_clause(a["officer"], cid2, "cl_pay", {"text": stripped})
+    dd = S.topic_detail(a["officer"], tid3)
+    c.add("摘条件半句·经办删掉“工程界面移交”限定后，议题进入待重核且偏差原因保留",
+          dd["topic"]["status"] == "needs_rerun" and dd["rerun"]["reason"] != "",
+          {"status": dd["topic"]["status"], "reason": dd["rerun"]["reason"][:160],
+           "stripped_text": stripped[:80]})
+
+    # 更直接：经办组稿/落稿时删掉对验收定义 ⟦r:cl_def⟧ 的引用 → 打开偏差记录而不是静默成功
+    cid3, tid4, _, active4 = _topic_setup(a)
+    S.add_topic_proposal(a["finance"], tid4, {
+        "kind": "text", "clause_id": "cl_pay", "title": "验收后三十日付款（不写引用）",
+        "primary": "验收合格后三十日内支付已计量进度款。",
+        "reason": "财务主张验收触发付款", "premises": ["payment_days=30"],
+        "trigger": "验收合格后", "amount": "1200000",
+    })
+    d4 = S.topic_detail(a["officer"], tid4)
+    active4 = [p for p in d4["proposals"] if p["status"] == "submitted"]
+    fin2 = next(p for p in active4 if p["card"]["title"].startswith("验收后三十日付款（不写引用）"))
+    S.assemble_topic(a["officer"], tid4, {
+        "mode": "custom", "include": [active4.index(fin2)], "text": fin2["card"]["primary"],
+        "premises": ["payment_days=30"],
+        "proposal_reasons": {p["id"]: "采用不写引用的验收触发文字" for p in active4 if p is not fin2},
+        "alternative_decisions": {},
+    })
+    for role_acc in ("finance", "legal", "approver"):
+        S.confirm_topic(a[role_acc], tid4, {"decision": "accept"})
+    S.close_topic(a["officer"], tid4)
+    S.deploy_topic(a["officer"], tid4)
+    d4b = S.topic_detail(a["officer"], tid4)
+    c.add("摘引用·落稿文字删掉 ⟦r:cl_def⟧ 引用时打开偏差记录（不把收款条款与验收定义脱钩视为成功）",
+          d4b["topic"].get("open_breach") == 1
+          and any(r.get("kind") == "text_removed_reference" for r in d4b["recheck_list"]),
+          {"open_breach": d4b["topic"].get("open_breach"),
+           "kinds": [r.get("kind") for r in d4b["recheck_list"]]})
+    return {"contract_id": cid, "topic_id": tid, "strip_contract": cid2, "strip_topic": tid3,
+            "quant_contract": cid3, "quant_topic": tid4}
+
+
+def scenario_topic_offboard(a: dict[str, dict], c: Check) -> dict[str, Any]:
+    cid, tid, tid2, active = _topic_setup(a)
+    _assemble_compromise(a, tid, active)
+    for role_acc in ("finance", "legal"):
+        S.confirm_topic(a[role_acc], tid, {"decision": "accept"})
+    off = S.offboard_role(a["approver"], {"account_id": "acc_finance", "reason": "财务离职，权限回收"})
+    c.add("离职·财务账号被回收，既有建议与可共享理由保留在议题中",
+          off["active"] == 0 and any(p["role"] == "finance" for p in S.export_topic(a["officer"], tid)["proposals"]),
+          {"offboard": off})
+    c.expect_raises("离职·离岗财务账号不能再登录/读取议题",
+                    lambda: S.get_account("acc_finance"),
+                    code="ACCOUNT_OFFBOARDED", status=403)
+    c.expect_raises("离职·离岗岗位既有确认失效，未完成确认不能计入完成",
+                    lambda: S.close_topic(a["officer"], tid),
+                    code="NOT_ALL_CONFIRMED", status=409)
+    S.reactivate_account(a["approver"], "acc_finance")
+    c.add("离职·业务负责人可恢复岗位可用性（演示）",
+          S.get_account("acc_finance")["active"] == 1, {"active": 1})
+    return {"contract_id": cid, "topic_id": tid}
+
+
+def scenario_topic_dual_source(a: dict[str, dict], c: Check) -> dict[str, Any]:
+    cid, tid, tid2, active = _topic_setup(a)
+    _assemble_compromise(a, tid, active)
+    for role_acc in ("finance", "legal", "approver"):
+        S.confirm_topic(a[role_acc], tid, {"decision": "accept"})
+    S.close_topic(a["officer"], tid)
+    S.deploy_topic(a["officer"], tid)
+    # 走正式外发（整稿批准），对方回稿与另一个内部议题同时到达
+    cd = S.contract_detail(a["officer"], cid)
+    S.submit_review(a["officer"], cid)
+    rid = S.contract_detail(a["officer"], cid)["review_rounds"][-1]["id"]
+    S.legal_decide(a["legal"], rid, {"decision": "clear"})
+    S.approve_review(a["approver"], rid, {"decision": "approved"})
+    sent = S.issue_package(a["officer"], cid, {"format": "full",
+                                               "base_revision": S.contract_detail(a["officer"], cid)["contract"]["work_revision"]})
+    pid = sent["package"]["id"]
+    S.apply_package(a["counter"], pid)
+    reply = S.create_counter_reply(a["counter"], cid, {"format": "delta", "ops": [
+        {"op": "var_set", "key": "payment_days", "value": "20"},
+    ], "note": "对方回稿：要求改为二十日"})
+    pv = S.topic_outbound_preview(a["officer"], tid)
+    c.add("双来源·对方回稿与内部建议同时存在：两来源分别保留、外发预览提示外部回稿",
+          pv["external_reply_pending"] and reply["package_id"] in [x["package_id"] for x in pv["external_replys"]],
+          {"external": reply["package_id"]})
+    # 内部未完建议不自动并入已发稿；外发另走主任务批准
+    d = S.topic_detail(a["officer"], tid2)
+    c.add("双来源·保密议题仍未完成，其未完成意见不进入已发机制外发候选",
+          d["topic"]["status"] == "open" and not S.export_topic(a["officer"], tid2)["candidate"],
+          {"conf_topic_status": d["topic"]["status"]})
+    conn = connect()
+    try:
+        kinds = [r["kind"] for r in conn.execute(
+            "SELECT kind FROM facts WHERE contract_id=? ORDER BY seq", (cid,)).fetchall()]
+    finally:
+        conn.close()
+    c.add("双来源·外发事实、对方回稿事实与议题落稿事实均在时间线（内部妥协不等于对方同意）",
+          "package_sent" in kinds and "counter_reply_sent" in kinds and "topic_deployed" in kinds
+          and "acceptance_recorded" not in kinds,
+          {"fact_kinds": kinds[-8:]})
+    c.add("双来源·对外仍须主任务批准（批准绑定工作代次+哈希）且对方完整接受才可定稿",
+          S.contract_detail(a["officer"], cid)["readiness"]["ready"] is False,
+          {"readiness_ready": False})
+    return {"contract_id": cid, "reply_package": reply["package_id"]}
+
+
 # --------------------------------------------------------------------------- #
 # 总入口
 # --------------------------------------------------------------------------- #
@@ -662,6 +1043,14 @@ SCENARIOS = [
     ("leak_check", "演示5 内部备注泄露尝试与越权拦截", scenario_leak),
     ("accept_then_change", "演示6 同稿接受/再改重置/还原/再定稿", scenario_accept_change),
     ("withdraw_exit", "补充 撤回保留历史 与 退出冻结", scenario_withdraw_exit),
+    ("topic_independent", "演示7 跨岗位议题·独立建议/组稿冲突/同一文字确认", scenario_topics),
+    ("topic_deploy", "演示8 议题落稿/外发预览与主任务批准隔离", scenario_topic_finalize),
+    ("topic_scope_privacy", "演示9 私密底线不可外流与作用域确认不可替代批准", scenario_topic_scope_privacy),
+    ("topic_rerun", "演示10 验收定义变化重核/不相干保密议题不取消", scenario_topic_rerun),
+    ("topic_conflict_edit", "演示11 改字使另一岗正在审的依据变化需重看", scenario_topic_conflict_edit),
+    ("topic_amount_strip", "演示12 两岗同改金额冲突/摘掉条件半句", scenario_topic_amount_and_strip),
+    ("topic_offboard", "演示13 岗位离职权限回收与既有确认失效", scenario_topic_offboard),
+    ("topic_dual_source", "演示14 对方回稿与内部建议双来源/内部不混入外发", scenario_topic_dual_source),
 ]
 
 
@@ -705,6 +1094,8 @@ def run_one(name: str) -> dict[str, Any]:
             return {"key": key, "title": title, "ok": all(x["ok"] for x in chk.checks),
                     "checks": chk.checks, "result": result}
     raise KeyError(name)
+
+
 
 
 if __name__ == "__main__":

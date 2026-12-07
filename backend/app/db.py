@@ -17,16 +17,20 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "platform.db"
 DB_PATH = Path(os.environ.get("PLATFORM_DB", str(DEFAULT_DB_PATH)))
 
-ROLE_OFFICER = "officer"        # 采购经办（我方起草）
-ROLE_LEGAL = "legal"            # 法务（内部风险/意见私域）
-ROLE_APPROVER = "approver"      # 业务批准人（批准后才能正式回稿）
+ROLE_OFFICER = "officer"        # 采购经办（我方起草、组稿议题、发送）
+ROLE_LEGAL = "legal"            # 法务（内部风险/意见私域，议题责任岗之一）
+ROLE_APPROVER = "approver"      # 业务负责人（批准后才能正式回稿，议题责任岗之一）
+ROLE_FINANCE = "finance"        # 财务（付款/金额条款责任岗，议题责任岗之一）
 ROLE_COUNTER = "counterparty"   # 对方模拟账号（本地收件模拟端）
 
-INTERNAL_ROLES = {ROLE_OFFICER, ROLE_LEGAL, ROLE_APPROVER}
+# 可参与内部议题的三个岗位（业务负责人即 approver 账号）
+INTERNAL_ROLES = {ROLE_OFFICER, ROLE_LEGAL, ROLE_APPROVER, ROLE_FINANCE}
+TOPIC_RESPONSIBLE_ROLES = (ROLE_LEGAL, ROLE_FINANCE, ROLE_APPROVER)
 SIDE_BY_ROLE = {
     ROLE_OFFICER: "A",
     ROLE_LEGAL: "A",
     ROLE_APPROVER: "A",
+    ROLE_FINANCE: "A",
     ROLE_COUNTER: "B",
 }
 
@@ -44,7 +48,12 @@ ACCOUNTS_SEED = [
     {
         "id": "acc_approver", "username": "approver", "password": "demo1234",
         "display_name": "赵宏图", "role": ROLE_APPROVER,
-        "org": "华晟建设发展有限公司 · 工程管理中心（业务批准人）",
+        "org": "华晟建设发展有限公司 · 工程管理中心（业务负责人）",
+    },
+    {
+        "id": "acc_finance", "username": "finance", "password": "demo1234",
+        "display_name": "孙予安", "role": ROLE_FINANCE,
+        "org": "华晟建设发展有限公司 · 财务中心（财务）",
     },
     {
         "id": "acc_counter", "username": "counterparty", "password": "demo1234",
@@ -80,7 +89,18 @@ CREATE TABLE IF NOT EXISTS accounts (
   display_name TEXT NOT NULL,
   role TEXT NOT NULL,
   org TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  offboarded_at TEXT,
+  offboard_reason TEXT DEFAULT '',
   created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS audit_log (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  result TEXT NOT NULL,
+  detail_json TEXT NOT NULL DEFAULT '{}',
+  at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS contracts (
   id TEXT PRIMARY KEY,
@@ -241,6 +261,73 @@ CREATE TABLE IF NOT EXISTS final_contracts (
   finalized_by TEXT NOT NULL,
   finalized_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS topics (
+  id TEXT PRIMARY KEY,
+  contract_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  scope_json TEXT NOT NULL DEFAULT '{}',
+  mode TEXT NOT NULL DEFAULT 'independent',
+  status TEXT NOT NULL DEFAULT 'open',
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  closed_at TEXT,
+  closed_by TEXT,
+  pending_rerun INTEGER NOT NULL DEFAULT 0,
+  rerun_reason TEXT DEFAULT '',
+  run_note TEXT DEFAULT '',
+  run_suspends_clock INTEGER NOT NULL DEFAULT 1,
+  previous_status TEXT,
+  adopt_suggestion_id TEXT,
+  candidate_text TEXT DEFAULT '',
+  candidate_hash TEXT,
+  composition_json TEXT NOT NULL DEFAULT '{}',
+  candidate_snapshot_id TEXT,
+  candidate_created_at TEXT,
+  decisions_json TEXT NOT NULL DEFAULT '{}',
+  open_breach INTEGER NOT NULL DEFAULT 0,
+  deployed_at TEXT,
+  deployed_by TEXT,
+  deployed_clause_id TEXT,
+  recheck_json TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX IF NOT EXISTS idx_topics_contract ON topics(contract_id, created_at);
+CREATE TABLE IF NOT EXISTS topic_proposals (
+  id TEXT PRIMARY KEY,
+  topic_id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  author_id TEXT NOT NULL,
+  card_json TEXT NOT NULL,
+  private_json TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'submitted',
+  created_at TEXT NOT NULL,
+  withdrawn_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_topic_proposals_topic ON topic_proposals(topic_id, created_at);
+CREATE TABLE IF NOT EXISTS topic_confirmations (
+  id TEXT PRIMARY KEY,
+  topic_id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  candidate_hash TEXT NOT NULL,
+  scope_json TEXT NOT NULL,
+  decision TEXT NOT NULL,
+  comment TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  revoked_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_topic_confirmations_topic ON topic_confirmations(topic_id, created_at);
+CREATE TABLE IF NOT EXISTS topic_clock_events (
+  id TEXT PRIMARY KEY,
+  topic_id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  minutes INTEGER NOT NULL,
+  note TEXT DEFAULT '',
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_topic_clock_topic ON topic_clock_events(topic_id, created_at);
 """
 
 
@@ -248,6 +335,15 @@ def init_db(seed_story: bool = True) -> None:
     conn = connect()
     try:
         conn.executescript(SCHEMA)
+        # 轻量迁移：老库的 accounts 表补齐岗位可用性与离职字段
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(accounts)").fetchall()}
+        for col, ddl in (
+            ("active", "ALTER TABLE accounts ADD COLUMN active INTEGER NOT NULL DEFAULT 1"),
+            ("offboarded_at", "ALTER TABLE accounts ADD COLUMN offboarded_at TEXT"),
+            ("offboard_reason", "ALTER TABLE accounts ADD COLUMN offboard_reason TEXT DEFAULT ''"),
+        ):
+            if col not in cols:
+                conn.execute(ddl)
         ts = now_iso()
         for a in ACCOUNTS_SEED:
             conn.execute(

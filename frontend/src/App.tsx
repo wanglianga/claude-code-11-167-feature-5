@@ -10,6 +10,7 @@ import Inbox from './pages/Inbox'
 import ComparePage from './pages/Compare'
 import FinalPage from './pages/Final'
 import DemoPage from './pages/Demo'
+import TopicsPage from './pages/Topics'
 import { Spinner } from './components/ui'
 
 function TopBar() {
@@ -74,6 +75,7 @@ export default function App() {
         <Route path="/demo" element={<DemoPage />} />
         <Route path="/contract/:cid/edit" element={<InternalOnly><Editor /></InternalOnly>} />
         <Route path="/contract/:cid/review" element={<InternalOnly><ReviewPage /></InternalOnly>} />
+        <Route path="/contract/:cid/topics" element={<InternalOnly><TopicsPage /></InternalOnly>} />
         <Route path="/contract/:cid/inbox" element={<Inbox />} />
         <Route path="/contract/:cid/compare" element={<ComparePage />} />
         <Route path="/contract/:cid/final" element={<FinalPage />} />

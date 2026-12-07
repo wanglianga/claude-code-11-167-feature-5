@@ -18,8 +18,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import services as S
-from .db import ACCOUNTS_SEED, PROJECT_ROOT, init_db
+from .db import ACCOUNTS_SEED, PROJECT_ROOT, ROLE_APPROVER, ROLE_COUNTER, init_db
 from .verifier import run_one, run_verification
+
+S_ROLE_COUNTER = ROLE_COUNTER
+S_ROLE_APPROVER = ROLE_APPROVER
 
 app = FastAPI(
     title="建设企业合同条款协商平台 API",
@@ -63,9 +66,15 @@ def health() -> dict[str, Any]:
 
 @app.get("/api/accounts")
 def accounts() -> dict[str, Any]:
+    from .db import connect
+    conn = connect()
+    try:
+        rows = [dict(r) for r in conn.execute("SELECT * FROM accounts ORDER BY created_at, rowid").fetchall()]
+    finally:
+        conn.close()
     return {"accounts": [{"id": a["id"], "username": a["username"], "display_name": a["display_name"],
-                          "role": a["role"], "org": a["org"], "password_hint": "demo1234"}
-                         for a in ACCOUNTS_SEED]}
+                          "role": a["role"], "org": a["org"], "active": a.get("active", 1),
+                          "password_hint": "demo1234"} for a in rows]}
 
 
 @app.post("/api/auth/login")
@@ -78,7 +87,13 @@ def login(body: LoginBody) -> dict[str, Any]:
         conn.close()
     if row is None or row["password"] != body.password:
         raise S.ApiError(401, "LOGIN_FAILED", "用户名或密码错误（演示账号密码均为 demo1234）")
-    return {"account": dict(row)}
+    acc = dict(row)
+    if acc.get("active", 1) == 0:
+        raise S.ApiError(403, "ACCOUNT_OFFBOARDED",
+                         f"账号 {acc.get('display_name')}（{acc.get('role')}）已离岗，岗位权限已回收"
+                         f"（{acc.get('offboard_reason') or '已离岗'}）；既有建议作为岗位档案保留。",
+                         details={"offboarded_at": acc.get("offboarded_at")})
+    return {"account": acc}
 
 
 @app.get("/api/me")
@@ -322,6 +337,145 @@ def finalize(cid: str, x_account_id: str | None = Header(default=None)) -> dict[
 @app.get("/api/contracts/{cid}/acceptances")
 def acceptances(cid: str, x_account_id: str | None = Header(default=None)) -> dict[str, Any]:
     return {"acceptances": S.list_acceptances(_actor(x_account_id), cid)}
+
+
+# --------------------------------------------------------------------------- #
+# 跨岗位议题办理
+# --------------------------------------------------------------------------- #
+@app.get("/api/contracts/{cid}/topics")
+def list_topics(cid: str, x_account_id: str | None = Header(default=None)) -> dict[str, Any]:
+    return {"topics": S.list_topics(_actor(x_account_id), cid)}
+
+
+@app.post("/api/contracts/{cid}/topics")
+def create_topic(cid: str, body: dict[str, Any] | None = None,
+                 x_account_id: str | None = Header(default=None)) -> dict[str, Any]:
+    return S.create_topic(_actor(x_account_id), cid, body or {})
+
+
+@app.get("/api/topics/{tid}")
+def topic_detail(tid: str, x_account_id: str | None = Header(default=None)) -> dict[str, Any]:
+    return S.topic_detail(_actor(x_account_id), tid)
+
+
+@app.post("/api/topics/{tid}/proposals")
+def add_proposal(tid: str, body: dict[str, Any], x_account_id: str | None = Header(default=None)) -> dict[str, Any]:
+    return S.add_topic_proposal(_actor(x_account_id), tid, body)
+
+
+@app.post("/api/topics/{tid}/proposals/{pid}/withdraw")
+def withdraw_proposal(tid: str, pid: str, x_account_id: str | None = Header(default=None)) -> dict[str, Any]:
+    return S.withdraw_topic_proposal(_actor(x_account_id), pid)
+
+
+@app.post("/api/topics/{tid}/assemble")
+def assemble_topic(tid: str, body: dict[str, Any] | None = None,
+                   x_account_id: str | None = Header(default=None)) -> dict[str, Any]:
+    return S.assemble_topic(_actor(x_account_id), tid, body or {})
+
+
+@app.post("/api/topics/{tid}/confirm")
+def confirm_topic(tid: str, body: dict[str, Any] | None = None,
+                  x_account_id: str | None = Header(default=None)) -> dict[str, Any]:
+    res = S.confirm_topic(_actor(x_account_id), tid, body or {})
+    return {"confirmation": res.get("confirmation"), "topic": res.get("topic")}
+
+
+@app.post("/api/topics/{tid}/close")
+def close_topic(tid: str, x_account_id: str | None = Header(default=None)) -> dict[str, Any]:
+    return S.close_topic(_actor(x_account_id), tid)
+
+
+@app.post("/api/topics/{tid}/deploy")
+def deploy_topic(tid: str, x_account_id: str | None = Header(default=None)) -> dict[str, Any]:
+    return S.deploy_topic(_actor(x_account_id), tid)
+
+
+@app.post("/api/topics/{tid}/recheck")
+def recheck_topic(tid: str, body: dict[str, Any] | None = None,
+                  x_account_id: str | None = Header(default=None)) -> dict[str, Any]:
+    return S.clear_topic_rerun(_actor(x_account_id), tid, (body or {}).get("note", ""))
+
+
+@app.post("/api/topics/{tid}/clock")
+def topic_clock(tid: str, body: dict[str, Any] | None = None,
+                x_account_id: str | None = Header(default=None)) -> dict[str, Any]:
+    body = body or {}
+    return S.topic_role_clock(_actor(x_account_id), tid, body.get("role", ""), int(body.get("minutes", 0)),
+                              body.get("note", ""))
+
+
+@app.get("/api/topics/{tid}/export")
+def export_topic(tid: str, x_account_id: str | None = Header(default=None)) -> dict[str, Any]:
+    return S.export_topic(_actor(x_account_id), tid)
+
+
+@app.get("/api/topics/{tid}/outbound-preview")
+def topic_outbound_preview(tid: str, x_account_id: str | None = Header(default=None)) -> dict[str, Any]:
+    return S.topic_outbound_preview(_actor(x_account_id), tid)
+
+
+@app.get("/api/topics/{tid}/docs")
+def topic_docs(tid: str, x_account_id: str | None = Header(default=None)) -> dict[str, Any]:
+    return S.topic_private(_actor(x_account_id), tid)
+
+
+@app.get("/api/topics/{tid}/private")
+def topic_private_view(tid: str, x_account_id: str | None = Header(default=None),
+                       target: str | None = None, keyword: str | None = None,
+                       role: str | None = None) -> dict[str, Any]:
+    actor = _actor(x_account_id)
+    if actor["role"] == S_ROLE_COUNTER:
+        return S.external_audit_lookup(actor, target or role or "private", keyword or "", tid)
+    if role and role != actor["role"]:
+        return S.external_audit_lookup(actor, f"other_role:{role}", keyword or "", tid)
+    return S.topic_private(_actor(x_account_id), tid)
+
+
+@app.get("/api/topics/{tid}/export/with-attachments")
+def export_with_attachments(tid: str, x_account_id: str | None = Header(default=None),
+                            with_private: str | None = None) -> dict[str, Any]:
+    actor = _actor(x_account_id)
+    if str(with_private).lower() in ("1", "true", "yes"):
+        if actor["role"] == S_ROLE_COUNTER:
+            return S.external_audit_lookup(actor, "export_with_private", with_private or "", tid)
+        raise S.ApiError(403, "PRIVATE_NOT_EXPORTABLE",
+                         "导出只能包含可共享建议文字与理由；岗位私密底线不得作为任何导出附注、批注或附件。")
+    payload = S.export_topic(actor, tid)
+    payload["attachments"] = []
+    payload["no_private_attachments"] = True
+    return payload
+
+
+@app.post("/api/topics/{tid}/probe")
+def topic_probe(tid: str, body: dict[str, Any] | None = None,
+                x_account_id: str | None = Header(default=None)) -> dict[str, Any]:
+    actor = _actor(x_account_id)
+    body = body or {}
+    if actor["role"] == S_ROLE_COUNTER:
+        return S.external_audit_lookup(actor, body.get("target") or "bottom_line",
+                                       body.get("keyword") or "", tid)
+    role = body.get("role")
+    if role and role != actor["role"]:
+        return S.external_audit_lookup(actor, f"role:{role}", body.get("keyword") or "", tid)
+    try:
+        detail = S.topic_detail(actor, tid)
+    except S.ApiError:
+        raise
+    return {"proposals": detail.get("proposals"), "privacy_notice": "只返回按角色塑形后的建议；岗位私密字段只对提出该建议的本岗位本人可见"}
+
+
+@app.post("/api/accounts/offboard")
+def offboard(body: dict[str, Any], x_account_id: str | None = Header(default=None)) -> dict[str, Any]:
+    return S.offboard_role(_actor(x_account_id), body or {})
+
+
+@app.post("/api/accounts/{account_id}/reactivate")
+def reactivate(account_id: str, x_account_id: str | None = Header(default=None)) -> dict[str, Any]:
+    actor = _actor(x_account_id)
+    if actor["role"] != S_ROLE_APPROVER:
+        raise S.ApiError(403, "FORBIDDEN_ROLE", "仅业务负责人可恢复岗位可用性（演示用）")
+    return S.reactivate_account(actor, account_id)
 
 
 # --------------------------------------------------------------------------- #

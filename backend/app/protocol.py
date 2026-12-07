@@ -851,6 +851,69 @@ def story_doc() -> dict[str, Any]:
                     clauses=clauses, variables=variables)
 
 
+def negotiation_doc() -> dict[str, Any]:
+    """跨岗位议题演示合同：付款触发条款引用「验收」定义；另有一条互不相干的保密条款。"""
+    clauses = [
+        {
+            "id": "cl_def",
+            "title": "定义与验收",
+            "text": "1.1 本合同所称“验收”，指承包人完成全部承包范围工程、经发包人组织竣工验收并签署接收文件的日期与行为；"
+                    "计划交付日为 ⟦v:delivery_date⟧。验收是否合格以本条定义为准，付款类条款不得另行解释验收标准。",
+        },
+        {
+            "id": "cl_price",
+            "title": "合同价款",
+            "text": "2.1 本合同含税总价为 ⟦v:contract_amount⟧，预付款为 ⟦v:advance_amount⟧；"
+                    "进度款按月计量，已完工程量的百分之八十按下列付款条件支付。",
+        },
+        {
+            "id": "cl_pay",
+            "title": "付款条件与期限",
+            "text": "2.2 进度款付款触发条件以 ⟦r:cl_def⟧ 项下验收结果确定：验收合格后 ⟦v:payment_days⟧ 内支付已计量进度款 "
+                    "⟦v:payment_amount⟧；付款触发、期限与金额均由本条明确约定，不得以发货时点替代验收时点。",
+        },
+        {
+            "id": "cl_breach",
+            "title": "逾期违约与合同解除",
+            "text": "5.1 承包人逾期交付工程的，每逾期一日按合同总价的 ⟦v:penalty_ratio⟧ 向发包人支付违约金；"
+                    "逾期超过 ⟦v:breach_term⟧ 的，发包人有权解除合同并要求赔偿损失。逾期起算以 ⟦r:cl_def⟧ 定义的交付日为基准。",
+        },
+        {
+            "id": "cl_conf",
+            "title": "保密义务",
+            "text": "8.1 双方对在协商与履约过程中知悉的对方商业秘密、报价资料与技术文件负有保密义务，"
+                    "未经对方书面同意不得向第三方披露；保密义务不因合同终止而消灭。",
+        },
+        {
+            "id": "cl_misc",
+            "title": "争议解决与附则",
+            "text": "9.1 本合同的订立、效力、解释与争议解决均适用中华人民共和国法律（本平台条款为虚构商业约定，不构成真实法律意见）；"
+                    "争议协商不成的，向工程所在地有管辖权的人民法院起诉。",
+        },
+    ]
+    variables = [
+        {"key": "delivery_date", "label": "计划交付日", "kind": "date", "value": "2027-06-30", "unit": "",
+         "source_clause_id": "cl_def"},
+        {"key": "contract_amount", "label": "合同含税总价", "kind": "amount", "value": "12800000", "unit": "元",
+         "source_clause_id": "cl_price"},
+        {"key": "advance_amount", "label": "预付款金额", "kind": "amount", "value": "1280000", "unit": "元",
+         "source_clause_id": "cl_price"},
+        {"key": "payment_days", "label": "验收后付款期限", "kind": "term", "value": "30", "unit": "日",
+         "source_clause_id": "cl_pay"},
+        {"key": "payment_amount", "label": "进度款金额", "kind": "amount", "value": "1200000", "unit": "元",
+         "source_clause_id": "cl_pay"},
+        {"key": "breach_term", "label": "逾期解约宽限期限", "kind": "term", "value": "15", "unit": "日",
+         "source_clause_id": "cl_breach"},
+        {"key": "penalty_ratio", "label": "日违约金比例", "kind": "ratio", "value": "0.0005", "unit": "（合同总价比例）",
+         "source_clause_id": "cl_breach"},
+    ]
+    return make_doc(title=NEGOTIATION_TITLE, party_a=STORY_PARTY_A, party_b=STORY_PARTY_B,
+                    clauses=clauses, variables=variables)
+
+
+NEGOTIATION_TITLE = "宏基建设产业园一期工程·付款条件协商合同"
+
+
 def hundred_char_text(index: int, round_no: int = 0) -> str:
     """生成恰好 100 个字符的规模语料（Python 按码点计数；中文每字计 1）。"""
     core = (

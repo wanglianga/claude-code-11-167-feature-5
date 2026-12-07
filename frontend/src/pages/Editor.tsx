@@ -108,6 +108,7 @@ export default function Editor() {
         </div>
         <div className="page-actions">
           <Button variant="secondary" onClick={openDiff}>📊 差异与受影响引用</Button>
+          <Button variant="secondary" onClick={() => nav(`/contract/${cid}/topics`)}>🧩 跨岗位议题</Button>
           <Button variant="secondary" onClick={() => nav(`/contract/${cid}/review`)}>⚖️ 内部审核（法务/批准）</Button>
           <Button variant="secondary" onClick={() => nav(`/contract/${cid}/inbox`)}>📥 回稿收件</Button>
           <Button variant="secondary" onClick={() => nav(`/contract/${cid}/final`)}>📜 定稿预览</Button>

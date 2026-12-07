@@ -6,9 +6,10 @@ import { Button } from '../components/ui'
 import type { Account } from '../types'
 
 const DEMO_ACCOUNTS: { username: string; password: string; name: string; role: string; org: string; color: string }[] = [
-  { username: 'officer', password: 'demo1234', name: '王立业 · 采购经办', role: '起草/发起', org: '华晟建设 · 采购部', color: '#1d4ed8' },
-  { username: 'legal', password: 'demo1234', name: '李慎言 · 法务', role: '内部风险私域', org: '华晟建设 · 法务部', color: '#6d28d9' },
-  { username: 'approver', password: 'demo1234', name: '赵宏图 · 业务批准人', role: '批准后才发正式稿', org: '华晟建设 · 工程管理中心', color: '#15803d' },
+  { username: 'officer', password: 'demo1234', name: '王立业 · 采购经办', role: '起草/发起议题/组稿', org: '华晟建设 · 采购部', color: '#1d4ed8' },
+  { username: 'legal', password: 'demo1234', name: '李慎言 · 法务', role: '内部风险私域/议题责任岗', org: '华晟建设 · 法务部', color: '#6d28d9' },
+  { username: 'finance', password: 'demo1234', name: '孙予安 · 财务', role: '付款/金额议题责任岗', org: '华晟建设 · 财务中心', color: '#0e7490' },
+  { username: 'approver', password: 'demo1234', name: '赵宏图 · 业务负责人', role: '批准后才发正式稿/议题责任岗', org: '华晟建设 · 工程管理中心', color: '#15803d' },
   { username: 'counterparty', password: 'demo1234', name: '陈慕白 · 对方模拟', role: '收件/回稿/接受/拒绝', org: '宏基建设集团（本地模拟端）', color: '#b45309' },
 ]
 
@@ -39,6 +40,7 @@ export default function Login() {
           <p>围绕稳定条款身份、具名变量与显式条款引用，落实「整稿 / 变更包」双规范文书交换协议。</p>
           <ul>
             <li>100 条 × 100 字规模语料，五轮每轮改两条，双路真实生成与回读核验</li>
+            <li>跨岗位议题：法务/财务/业务独立建议、经办组稿唯一候选、相关岗同一文字确认、私域底线仅本岗可见</li>
             <li>插条不改旧身份；删定义留悬空即阻断；差异与受影响引用同屏呈现</li>
             <li>法务备注仅存内部私域，外部接口与文书包绝不携带</li>
             <li>双方接受绑定同一哈希的完整可读稿；改字/变量即另开协商</li>
@@ -79,7 +81,7 @@ export default function Login() {
             </Button>
           </form>
           <div className="login-foot">
-            验证方式：登录后进入「演示与自检」一键运行 64 项检查；<br />
+            验证方式：登录后进入「演示与自检」一键运行 106 项检查；<br />
             或运行 <code className="mono">python scripts/verify_http.py</code> 做 HTTP 端到端验证。
             <div style={{ marginTop: 6 }}>
               <button className="btn-link" onClick={() => api.health().then(() => toast('后端连接正常', 'success')).catch((e) => toast(e.message, 'error'))}>

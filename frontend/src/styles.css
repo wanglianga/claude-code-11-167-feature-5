@@ -379,3 +379,29 @@ textarea { resize: vertical; line-height: 1.7; }
   .topnav { display: none; }
   .document-view { padding: 22px 18px; }
 }
+
+/* ---------- 跨岗位议题 ---------- */
+.topic-layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 14px; align-items: start; }
+.topic-col { position: sticky; top: 74px; max-height: calc(100vh - 90px); overflow: auto; }
+.topic-main { min-width: 0; display: flex; flex-direction: column; gap: 0; }
+.topic-q { margin-top: 12px; border: 1px dashed var(--line-strong); border-radius: 9px; padding: 10px 12px; background: #fbfcfe; }
+.topic-q-title { font-size: 12.5px; font-weight: 700; color: var(--ink-2); margin-bottom: 4px; }
+.topic-q-note { font-size: 12px; color: var(--ink-3); margin-top: 6px; line-height: 1.8; }
+.topic-warn { margin-top: 12px; border: 1px solid #f0d9b5; background: var(--amber-soft); border-radius: 9px; padding: 10px 12px; font-size: 13px; color: var(--amber); }
+.topic-steps { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+.step { border: 1px solid var(--line); border-radius: 999px; padding: 4px 11px; font-size: 12px; color: var(--ink-3); background: #fff; }
+.step.done { border-color: #bbf7d0; background: var(--green-soft); color: var(--green); font-weight: 700; }
+.topic-proposal { border: 1px solid var(--line); border-left: 3px solid var(--line-strong); border-radius: 9px; padding: 10px 12px; margin-bottom: 12px; background: #fff; }
+.topic-proposal-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; font-size: 13px; }
+.topic-proposal-text { font-size: 13.5px; line-height: 1.85; background: #f8fafc; border-radius: 7px; padding: 8px 10px; white-space: pre-wrap; }
+.topic-marked { white-space: pre-wrap; }
+.tok-ref { background: #dbeafe; color: #1e40af; border-radius: 4px; padding: 0 3px; font-weight: 600; }
+.topic-reason { font-size: 12.5px; color: var(--ink-2); margin-top: 6px; line-height: 1.75; }
+.topic-alt { border: 1px dashed var(--line); border-radius: 7px; padding: 7px 9px; margin: 6px 0; font-size: 12.5px; background: #fcfcfd; }
+.topic-private { border-top: 1px dashed #ddd0fb; margin-top: 8px; padding-top: 7px; font-size: 12.5px; color: #5b21b6; }
+.topic-private summary { cursor: pointer; font-weight: 600; }
+.topic-candidate-text { font-size: 14px; line-height: 1.9; background: #f8fafc; border: 1px solid var(--line); border-radius: 9px; padding: 12px 14px; white-space: pre-wrap; }
+.topic-confirm-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 4px; border-bottom: 1px dashed var(--line); font-size: 13px; }
+.topic-role-claim { font-size: 12.5px; margin-right: 8px; color: var(--ink-2); }
+.topic-marker { background: #fef3c7; color: #92400e; border-radius: 3px; padding: 0 2px; }
+@media (max-width: 1100px) { .topic-layout { grid-template-columns: 1fr; } .topic-col { position: static; max-height: none; } }

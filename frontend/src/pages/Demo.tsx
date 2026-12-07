@@ -14,6 +14,14 @@ const SCENARIO_META: { key: string; title: string; desc: string; contractPath?: 
   { key: 'leak_check', title: '演示5 内部备注泄露尝试', desc: '写入含 LEAK-MARKER 的法务私域备注；以对方账号扫描合同详情、列表、全部包载荷、原始包行、快照行与时间线，零命中；越权写法务/改条款/批准均 403。' },
   { key: 'accept_then_change', title: '演示6 同稿接受→一方再改→重置→还原→再定稿', desc: '双方接受同一 H1 进入待定稿；下载不产生接受；旧接受可还原 15 日旧稿；对方改变量后状态退回协商、旧接受被取代但事实保留；重新收敛后定稿并绑定新接受。' },
   { key: 'withdraw_exit', title: '补充 撤回与退出', desc: '未齐接受可撤回提案，已发送事实与对方回应保留，已撤回包不能被应用；任一方可退出，合同 terminated 后写操作被冻结。' },
+  { key: 'topic_independent', title: '演示7 跨岗位议题·独立建议与组稿冲突', desc: '财务写验收后30日、业务写发货后10日，法务作风险提示；未经决策直接选用或未处置相冲前提/互斥备选时组稿被拒，经办调和成唯一候选后三岗在同一文字+前提上确认。' },
+  { key: 'topic_deploy', title: '演示8 议题落稿与主任务批准隔离', desc: '相关岗确认后落稿写入 cl_pay 并同步前提变量；外发预览分开展示工作稿文字与议题候选，未重新走整稿批准发送即被 APPROVAL_REQUIRED 阻断。' },
+  { key: 'topic_scope_privacy', title: '演示9 私密底线不外流', desc: '财务本人可读本岗底线，其它岗位与经办均不可读；导出/外部探查/直接读议题均被拒并审计；拿议题确认替代整稿批准被拒。' },
+  { key: 'topic_rerun', title: '演示10 定义变化重核', desc: '验收定义被改后引用它的付款议题进入 needs_rerun 且不能直接完成；不相干保密议题保持 open 不被取消；清除重核后旧确认不沿用。' },
+  { key: 'topic_conflict_edit', title: '演示11 改字使另一岗依据变化', desc: '把付款条款加上发货介质条件后议题进入待重核，相关岗需重看，未重新确认不能落稿。' },
+  { key: 'topic_amount_strip', title: '演示12 同改金额/摘条件半句', desc: '两岗各自改付款金额形成冲突建议，同时选用被拒；另一议题中经办删掉“工程界面移交”限定后被记录为待重核。' },
+  { key: 'topic_offboard', title: '演示13 岗位离职权限回收', desc: '财务账号被回收后不能登录/读取议题，未完成确认失效，既有建议与共享理由保留；业务负责人可恢复。' },
+  { key: 'topic_dual_source', title: '演示14 双来源与外发', desc: '对外整稿发出后对方回稿到达，与内部未完建议并存；两来源分别保留，内部意见不混入已发稿，最终接受仍由对方独立作出。' },
 ]
 
 export default function DemoPage() {
@@ -58,7 +66,7 @@ export default function DemoPage() {
         </div>
         <div className="page-actions">
           <Button variant="secondary" onClick={() => nav('/')}>返回工作台</Button>
-          <Button onClick={runAll} disabled={running}>{running ? '正在执行 64 项检查…' : '🚀 运行全部自检（64 项）'}</Button>
+          <Button onClick={runAll} disabled={running}>{running ? '正在执行 106 项检查…' : '🚀 运行全部自检（106 项）'}</Button>
         </div>
       </div>
 
@@ -143,9 +151,9 @@ export default function DemoPage() {
       <div className="card card-pad mt-16">
         <div className="card-title">命令行验证</div>
         <p style={{ fontSize: 13, lineHeight: 1.9, color: 'var(--ink-2)' }}>
-          后端进程内电池：<code className="mono">cd backend &amp;&amp; .venv/bin/python -m app.verifier</code>（当前应为 64/64）<br />
+          后端进程内电池：<code className="mono">cd backend &amp;&amp; .venv/bin/python -m app.verifier</code>（当前应为 106/106）<br />
           HTTP 端到端（含真实外部视角泄露扫描）：先启动 <code className="mono">.venv/bin/uvicorn app.main:app --port 8000</code>，再运行
-          <code className="mono"> python scripts/verify_http.py</code>（当前 25/25）。<br />
+          <code className="mono"> python scripts/verify_http.py</code>（当前 45/45）。<br />
           Docker 一键：<code className="mono">docker compose up --build</code>，访问 http://localhost:8000 。
         </p>
       </div>

@@ -1,6 +1,6 @@
 // 前端与后端共享的松散类型（后端返回以 JSON 为准，这里只约束常用字段）
 
-export type Role = 'officer' | 'legal' | 'approver' | 'counterparty'
+export type Role = 'officer' | 'legal' | 'finance' | 'approver' | 'counterparty'
 
 export interface Account {
   id: string
@@ -356,4 +356,190 @@ export interface ScenarioEntry {
   checks: ScenarioCheck[]
   error?: { type: string; message: string; trace?: string } | null
   result?: any
+}
+
+export interface TopicCard {
+  kind: 'text' | 'mutex' | 'concern' | string
+  clause_id?: string | null
+  title: string
+  primary: string
+  alternatives: string[]
+  reason: string
+  premises: string[]
+  trigger?: string
+  amount?: string
+  original_text?: string
+  role?: string
+}
+
+export interface TopicPrivate {
+  bottom_line?: string
+  tradeoff?: string
+  private_reason?: string
+}
+
+export interface TopicProposal {
+  id: string
+  role: string
+  role_name: string
+  author_id: string
+  author_name: string
+  status: 'submitted' | 'withdrawn' | 'adopted' | 'not_chosen' | string
+  created_at: string
+  withdrawn_at?: string | null
+  card: TopicCard
+  private_visible: boolean
+  private?: TopicPrivate
+  decided?: { reason?: string } | null
+}
+
+export interface TopicAnalysis {
+  per_role: Record<string, any[]>
+  clause_conflicts: any[]
+  amount_conflicts: any[]
+  premise_conflicts: any[]
+  active_alternatives: Record<string, string[]>
+  amount_floor: Record<string, number | null>
+  trigger_claims: Record<string, string[]>
+  amount_claims: Record<string, string[]>
+  configurable: boolean
+  rendered_titles: Record<string, string>
+  reference_impact?: { index: number; role: string; source_id: string; target_id: string; target_title: string; label: string; reason: string }[]
+  variable_impact?: { variable: string; usages: { clause_id: string; clause_title: string }[] }[]
+}
+
+export interface TopicConfirmation {
+  id: string
+  role: string
+  role_name: string
+  account_id: string
+  account_name: string
+  candidate_hash: string
+  scope: {
+    topic_id?: string
+    candidate_hash?: string
+    text?: string
+    clause_id?: string | null
+    reference_clause?: string | null
+    premises?: string[]
+    origin?: string
+    note?: string
+  }
+  decision: 'accept' | 'reject' | string
+  comment: string
+  created_at: string
+}
+
+export interface TopicRoleStatus {
+  role: string
+  role_name: string
+  submitted: number
+  proposal_roles: string[]
+  confirmed: boolean
+  is_required?: boolean
+  clock_minutes: number
+  waiting: string | null
+}
+
+export interface TopicCandidate {
+  text: string
+  hash: string
+  created_at?: string
+  origin: 'adopt' | 'custom' | string
+  scope: Record<string, any>
+  included: (number | null)[]
+  premises: string[]
+  origin_note: string
+}
+
+export interface TopicDetail {
+  view: 'topic'
+  topic: {
+    id: string
+    contract_id: string
+    title: string
+    mode: string
+    status: string
+    created_at: string
+    updated_at: string
+    closed_at?: string | null
+    closed_by?: string | null
+    pending_rerun: number
+    rerun_reason: string
+    run_note: string
+    scope?: {
+      clause_id?: string | null
+      reference_clause?: string | null
+      variable_keys?: string[]
+      q?: Record<string, any>
+    }
+    deployed_at?: string | null
+    deployed_by?: string | null
+    deployed_clause_id?: string | null
+  }
+  contract_id: string
+  proposals: TopicProposal[]
+  analysis: TopicAnalysis
+  confirmations: TopicConfirmation[]
+  candidate: TopicCandidate | null
+  composition: any
+  decision: { adopted_id: string | null; conflicts: any[] }
+  role_status: TopicRoleStatus[]
+  clock: { by_role: Record<string, number>; events: any[] }
+  rerun: { pending: number; reason: string }
+  my_role: string
+  my_can_act: boolean
+  my_required: boolean
+  can_assemble: boolean
+  recheck_list: any[]
+}
+
+export interface TopicSummary {
+  id: string
+  title: string
+  status: string
+  mode: string
+  pending_rerun: number
+  rerun_reason: string
+  proposal_count: number
+  proposal_roles: string[]
+  confirmed_roles: string[]
+  expected_roles: string[]
+  has_candidate: boolean
+  candidate_hash: string
+  clock_minutes: Record<string, number>
+  q: Record<string, any>
+  scope: Record<string, any>
+  created_at: string
+  updated_at: string
+}
+
+export interface TopicExport {
+  export: string
+  topic: any
+  proposals: { role: string; role_name: string; title: string; kind: string; clause_id?: string | null; primary: string; alternatives: string[]; reason: string; premises: string[]; trigger?: string; amount?: string; status: string }[]
+  candidate: { text: string; hash: string; premises: string[]; origin: string } | null
+  privacy_notice: string
+  attachments?: any[]
+  no_private_attachments?: boolean
+}
+
+export interface TopicPreview {
+  topic_id: string
+  contract: { id: string; status: string; work_revision: number }
+  outbound_text: string | null
+  outbound_raw: string | null
+  outbound_clause_id: string | null
+  topic_candidate: TopicCandidate | null
+  candidate_in_draft: boolean
+  topic_status: string
+  topic_all_roles_confirmed: boolean
+  approval: { present: boolean; review_id: string | null; work_revision: number }
+  blocked_by_approval: boolean
+  internal_unfinished: boolean
+  external_reply_pending: boolean
+  external_replys: { package_id: string; format: string; created_at: string }[]
+  other_topics: any[]
+  warnings: string[]
+  privacy_notice: string
 }

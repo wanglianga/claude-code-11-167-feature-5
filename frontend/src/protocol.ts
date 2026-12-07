@@ -136,7 +136,8 @@ export const STATUS_LABEL: Record<string, string> = {
 export const ROLE_LABEL: Record<string, string> = {
   officer: '采购经办',
   legal: '法务',
-  approver: '业务批准人',
+  finance: '财务',
+  approver: '业务负责人',
   counterparty: '对方模拟账号',
 }
 

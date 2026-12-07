@@ -22,7 +22,7 @@ export default function Contracts() {
   const [error, setError] = useState<string | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const [creating, setCreating] = useState(false)
-  const [template, setTemplate] = useState<'story' | 'blank' | 'scale100'>('story')
+  const [template, setTemplate] = useState<'story' | 'blank' | 'scale100' | 'negotiation'>('story')
   const [title, setTitle] = useState('')
 
   const load = useCallback(async () => {
@@ -114,6 +114,7 @@ export default function Contracts() {
               </div>
               <div className="cc-actions" onClick={(e) => e.stopPropagation()}>
                 {!isCounter && <Button size="sm" variant="secondary" onClick={() => nav(`/contract/${c.id}/edit`)}>条款编辑</Button>}
+                {!isCounter && <Button size="sm" variant="secondary" onClick={() => nav(`/contract/${c.id}/topics`)}>议题办理</Button>}
                 {!isCounter && <Button size="sm" variant="secondary" onClick={() => nav(`/contract/${c.id}/review`)}>内部审核</Button>}
                 <Button size="sm" variant={isCounter ? 'primary' : 'secondary'} onClick={() => nav(`/contract/${c.id}/inbox`)}>
                   {isCounter ? '对方收件端' : '回稿收件'}
@@ -137,6 +138,7 @@ export default function Contracts() {
           <div className="role-grid" style={{ gridTemplateColumns: '1fr' }}>
             {([
               ['story', '示范故事合同（8 条 · 含交付日定义/违约期限联动/引用与变量）', '推荐用于演示“偷换定义”“删定义”'],
+              ['negotiation', '协商合同（付款触发引用验收定义 + 保密条款 + 预置付款议题与各岗建议）', '推荐用于跨岗位议题演示（验收后30日 vs 发货后10日）'],
               ['scale100', '百条规模合同（100 条 × 100 字）', '用于双路字数与包体积核验'],
               ['blank', '空白合同', '从 0 起草，自行添加稳定条款'],
             ] as const).map(([key, label, hint]) => (

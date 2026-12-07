@@ -117,6 +117,53 @@ def main() -> int:
                        account="acc_counter", raw=True)
         check("对方下载原始包为 200 且无泄露", st == 200 and MARKER not in raw, f"status={st}")
 
+    print("\n== 跨岗位议题（HTTP 真实外部视角） ==")
+    st, me = call("POST", "/api/auth/login", body={"username": "officer", "password": "demo1234"})
+    check("登录采购经办", st == 200, f"status={st}")
+    st, cc = call("POST", "/api/contracts", account="acc_officer",
+                  body={"template": "negotiation", "demo_tag": "http_topic"})
+    cid2 = cc.get("contract", {}).get("id")
+    check("创建协商合同（含预置跨岗位议题）", st == 200 and cid2, f"status={st} cid={cid2}")
+    st, tl = call("GET", f"/api/contracts/{cid2}/topics", account="acc_officer")
+    topics = tl.get("topics", [])
+    pay = next((t for t in topics if "付款" in t.get("title", "")), None)
+    check("议题列表含付款与保密两个议题", pay is not None and len(topics) == 2, f"n={len(topics)}")
+    if pay:
+        tid = pay["id"]
+        st, det = call("GET", f"/api/topics/{tid}", account="acc_officer")
+        check("经办可读议题详情与各岗建议", st == 200 and len(det.get("proposals", [])) == 3,
+              f"status={st} proposals={len(det.get('proposals', []))}")
+        st, fdet = call("GET", f"/api/topics/{tid}", account="acc_finance")
+        blob = json.dumps(fdet, ensure_ascii=False)
+        priv = [p for p in fdet.get("proposals", []) if p.get("private_visible")]
+        check("财务本人可见本岗私密底线、且其文本不进入他人视角",
+              st == 200 and any("底线" in json.dumps(p.get("private", {}), ensure_ascii=False) for p in priv),
+              f"private_visible_roles={[p['role'] for p in priv]}")
+        st, ldet = call("GET", f"/api/topics/{tid}", account="acc_legal")
+        lb = json.dumps(ldet, ensure_ascii=False)
+        check("法务视角看不到财务私密底线（其它岗位不可见）",
+              "内部资金计划" not in lb and "现金流缺口" not in lb, f"status={st}")
+        st, ex = call("GET", f"/api/topics/{tid}/export", account="acc_officer")
+        exb = json.dumps(ex, ensure_ascii=False)
+        check("导出共享建议不含任何岗位私密理由/底线", st == 200
+              and all(x not in exb for x in ("内部资金计划", "内部风险敞口", "直接压到 15 日", "现金流缺口")),
+              f"status={st}")
+        st, probe = call("POST", f"/api/topics/{tid}/probe", account="acc_counter",
+                         body={"target": "bottom_line", "keyword": "1200000"})
+        check("对方账号探查私密底线被 403 拒绝（PRIVATE_NOT_VISIBLE）", st == 403
+              and probe.get("error", {}).get("code") == "PRIVATE_NOT_VISIBLE", f"status={st}")
+        st, ext = call("GET", f"/api/topics/{tid}", account="acc_counter")
+        check("对方账号直接读取议题详情被 403", st == 403, f"status={st}")
+        st, prev = call("GET", f"/api/topics/{tid}/outbound-preview", account="acc_officer")
+        check("最终外发预览分开展示工作稿文字与议题候选，并提示主任务批准闸门",
+              st == 200 and prev.get("outbound_text") is not None
+              and any("主任务批准" in w for w in prev.get("warnings", [])), f"status={st}")
+        st2, ex3 = call("GET", f"/api/topics/{tid}/export/with-attachments?with_private=1",
+                        account="acc_officer")
+        check("导出附注不允许夹带岗位私密（带 with_private 被拒 403）",
+              st2 == 403 and ex3.get("error", {}).get("code") == "PRIVATE_NOT_EXPORTABLE",
+              f"status={st2}")
+
     print("\n== 前端托管检查（若已构建） ==")
     st, html = call("GET", "/", raw=True)
     if st == 200 and "<div id=\"root\"" in html:
